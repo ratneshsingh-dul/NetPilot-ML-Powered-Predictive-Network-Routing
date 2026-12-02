@@ -2,7 +2,7 @@
 
 **ML-powered predictive network routing**
 
-NetPilot is a planned software-defined networking prototype that predicts link congestion and chooses a healthy path for new flows. The project will run in a controlled Mininet testbed and include a live demonstration and repeatable performance comparisons.
+NetPilot is a software-defined networking project aimed at predicting link congestion and choosing a healthy path for new flows. The project will run in a controlled Mininet testbed and include a live demonstration and repeatable performance comparisons.
 
 ## What we are building
 
@@ -12,7 +12,7 @@ NetPilot is a planned software-defined networking prototype that predicts link c
 - Static, reactive threshold-based, and predictive routing policies.
 - A dashboard and repeatable experiments comparing the policies.
 
-This repository is at the planning stage; these features are not implemented yet.
+The two-path lab and traffic-plan generator are available. The external controller, predictor, and dashboard are planned.
 
 ## How we will evaluate it
 
@@ -40,4 +40,4 @@ Measure application throughput, latency (including tail latency), packet loss, t
 
 ## Status
 
-Planning and environment setup. Setup instructions and implementation will be added as they are verified.
+Day 2 adds explicit static forwarding along either core path and a Linux smoke test for connectivity and egress. See [Getting started](docs/getting-started.md) for commands. This connectivity check precedes any performance benchmarks.
