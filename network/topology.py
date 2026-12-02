@@ -2,7 +2,8 @@
 """Start a two-path OpenFlow lab with static forwarding or a remote controller."""
 import argparse
 import math
-from pathlib import Path
+import socket
+from contextlib import ExitStack
 
 if __package__:
     from .static_forwarding import install_path
@@ -18,32 +19,67 @@ CORE_LINKS = (("s1", "s2"), ("s2", "s4"), ("s1", "s3"), ("s3", "s4"))
 ACCESS_LINKS = (("h1", "s1"), ("s4", "h2"))
 
 
-def tx_packets(net, next_switch):
-    edge = net.get("s1")
-    interface, _ = edge.connectionsTo(net.get(next_switch))[0]
-    counter = Path("/sys/class/net") / interface.name / "statistics" / "tx_packets"
-    return int(counter.read_text())
+def is_echo_request(frame, source, destination):
+    if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+        return False
+    ip = frame[14:]
+    header_length = (ip[0] & 0x0f) * 4
+    return (
+        ip[0] >> 4 == 4
+        and 20 <= header_length <= len(ip) - 8
+        and ip[9] == socket.IPPROTO_ICMP
+        and ip[12:16] == source
+        and ip[16:20] == destination
+        and ip[header_length:header_length + 2] == b"\x08\x00"
+    )
+
+
+def count_egress_requests(capture, source, destination):
+    count = 0
+    while True:
+        try:
+            frame, address = capture.recvfrom(2048)
+        except BlockingIOError:
+            return count
+        if address[2] == socket.PACKET_OUTGOING and is_echo_request(frame, source, destination):
+            count += 1
 
 
 def smoke_test(net, path):
     selected = PATHS[path][2]
     alternate = PATHS["b" if path == "a" else "a"][2]
-    before = {name: tx_packets(net, name) for name in (selected, alternate)}
-
     h1, h2 = net.get("h1", "h2")
-    stdout, stderr, status = h1.pexec(["ping", "-n", "-c", "3", "-W", "2", "-w", "10", h2.IP()])
-    print(stdout, end="")
-    if status:
-        raise SystemExit(f"Path {path.upper()} ping failed: {stderr.strip()}")
+    source, destination = socket.inet_aton(h1.IP()), socket.inet_aton(h2.IP())
+    edge = net.get("s1")
 
-    selected_delta = tx_packets(net, selected) - before[selected]
-    alternate_delta = tx_packets(net, alternate) - before[alternate]
-    if selected_delta < 3 or alternate_delta:
-        raise SystemExit(
-            f"Unexpected egress counters: {selected} +{selected_delta}, "
-            f"{alternate} +{alternate_delta}"
+    with ExitStack() as stack:
+        captures = {}
+        for name in (selected, alternate):
+            interface, _ = edge.connectionsTo(net.get(name))[0]
+            # ETH_P_ALL is needed to see outgoing frames with Linux packet sockets.
+            capture = stack.enter_context(socket.socket(
+                socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003)
+            ))
+            capture.bind((interface.name, 0x0003))
+            capture.setblocking(False)
+            captures[name] = capture
+
+        stdout, stderr, status = h1.pexec(
+            ["ping", "-n", "-c", "3", "-W", "2", "-w", "10", h2.IP()]
         )
-    print(f"Path {path.upper()} passed: {selected} +{selected_delta}, {alternate} +0 packets")
+        print(stdout, end="")
+        if status:
+            raise SystemExit(f"Path {path.upper()} ping failed: {stderr.strip()}")
+
+        counts = {name: count_egress_requests(capture, source, destination)
+                  for name, capture in captures.items()}
+
+    if counts[selected] != 3 or counts[alternate] != 0:
+        raise SystemExit(
+            f"Unexpected ICMP egress: {selected}={counts[selected]}, "
+            f"{alternate}={counts[alternate]}"
+        )
+    print(f"Path {path.upper()} passed: {selected}=3, {alternate}=0 ICMP echo requests")
 
 
 def main():
