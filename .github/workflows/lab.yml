@@ -1,0 +1,26 @@
+name: Network lab
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Python tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Install Mininet and start Open vSwitch
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mininet openvswitch-switch iputils-ping
+          sudo systemctl start openvswitch-switch
+      - name: Verify path A
+        run: sudo python3 network/topology.py --path a --smoke
+      - name: Verify path B
+        run: sudo python3 network/topology.py --path b --smoke
