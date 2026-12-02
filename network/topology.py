@@ -3,6 +3,7 @@
 import argparse
 import math
 import socket
+import time
 from contextlib import ExitStack
 
 if __package__:
@@ -17,6 +18,13 @@ PATHS = {
 }
 CORE_LINKS = (("s1", "s2"), ("s2", "s4"), ("s1", "s3"), ("s3", "s4"))
 ACCESS_LINKS = (("h1", "s1"), ("s4", "h2"))
+SWITCH_PORTS = {
+    ("s1", "s2"): 1, ("s2", "s1"): 1,
+    ("s2", "s4"): 2, ("s4", "s2"): 1,
+    ("s1", "s3"): 2, ("s3", "s1"): 1,
+    ("s3", "s4"): 2, ("s4", "s3"): 2,
+    ("s1", "h1"): 3, ("s4", "h2"): 3,
+}
 
 
 def is_echo_request(frame, source, destination):
@@ -82,18 +90,30 @@ def smoke_test(net, path):
     print(f"Path {path.upper()} passed: {selected}=3, {alternate}=0 ICMP echo requests")
 
 
+def wait_for_controller_forwarding(net):
+    if not net.waitConnected(timeout=10):
+        raise SystemExit("Timed out waiting for switches to connect to the controller")
+
+    h1, h2 = net.get("h1", "h2")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        _, _, status = h1.pexec(["ping", "-n", "-c", "1", "-w", "1", h2.IP()])
+        if status == 0:
+            return
+        time.sleep(0.2)
+    raise SystemExit("The controller connected, but host connectivity did not become ready")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--controller-ip", help="Enable a remote controller at this address")
     parser.add_argument("--controller-port", type=int, default=6653)
     parser.add_argument("--bandwidth", type=float, default=10.0, help="Core link bandwidth in Mbit/s")
-    parser.add_argument("--path", choices=PATHS, help="Static path (default: a)")
+    parser.add_argument("--path", choices=PATHS, help="Static path or expected controller path (default: a)")
     parser.add_argument("--smoke", action="store_true", help="Check ping and egress, then exit")
     args = parser.parse_args()
     if not math.isfinite(args.bandwidth) or args.bandwidth <= 0:
         parser.error("--bandwidth must be finite and positive")
-    if args.controller_ip and (args.path or args.smoke):
-        parser.error("--path and --smoke require static mode")
     path = args.path or "a"
 
     from mininet.cli import CLI
@@ -111,17 +131,21 @@ def main():
         net.addHost("h1", ip="10.0.0.1/24")
         net.addHost("h2", ip="10.0.0.2/24")
         for name in ("s1", "s2", "s3", "s4"):
-            net.addSwitch(name, protocols="OpenFlow13", failMode="secure")
-        for left, right in CORE_LINKS:
-            net.addLink(net.get(left), net.get(right), bw=args.bandwidth)
-        for left, right in ACCESS_LINKS:
-            net.addLink(net.get(left), net.get(right))
+            net.addSwitch(name, dpid=f"{int(name[1:]):016x}",
+                          protocols="OpenFlow13", failMode="secure")
+        for left, right in CORE_LINKS + ACCESS_LINKS:
+            shaping = {"bw": args.bandwidth} if (left, right) in CORE_LINKS else {}
+            net.addLink(net.get(left), net.get(right),
+                        port1=SWITCH_PORTS.get((left, right)),
+                        port2=SWITCH_PORTS.get((right, left)), **shaping)
         net.start()
 
         if not args.controller_ip:
             install_path(net, PATHS[path])
             print(f"Path {path.upper()}: {' -> '.join(PATHS[path])}")
         if args.smoke:
+            if args.controller_ip:
+                wait_for_controller_forwarding(net)
             smoke_test(net, path)
         else:
             CLI(net)
