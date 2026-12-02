@@ -12,7 +12,7 @@ NetPilot is a software-defined networking project aimed at predicting link conge
 - Static, reactive threshold-based, and predictive routing policies.
 - A dashboard and repeatable experiments comparing the policies.
 
-The two-path lab and traffic-plan generator are available. The external controller, predictor, and dashboard are planned.
+The two-path lab, OpenFlow 1.3 controller, and traffic-plan generator are available. The predictor and dashboard are planned.
 
 ## How we will evaluate it
 
@@ -40,4 +40,4 @@ Measure application throughput, latency (including tail latency), packet loss, t
 
 ## Status
 
-Day 2 adds explicit static forwarding along either core path and a Linux smoke test for connectivity and egress. See [Getting started](docs/getting-started.md) for commands. This connectivity check precedes any performance benchmarks.
+Day 3 adds a controller that installs loop-free IPv4 and ARP rules on a selected path. The static mode remains available for later comparisons. See [Getting started](docs/getting-started.md) for local and controller smoke checks.
