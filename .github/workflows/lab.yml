@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Run Python tests
         run: python3 -m unittest discover -s tests -v
       - name: Install Mininet and start Open vSwitch
@@ -24,3 +24,14 @@ jobs:
         run: sudo python3 network/topology.py --path a --smoke
       - name: Verify path B
         run: sudo python3 network/topology.py --path b --smoke
+      - name: Verify OpenFlow controller on path B
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install os-ken==3.1.1
+          .venv/bin/python -m unittest discover -s tests -v
+          PYTHONPATH="$PWD" NETPILOT_PATH=b .venv/bin/osken-manager \
+            --ofp-listen-host 127.0.0.1 --ofp-tcp-listen-port 6653 network.controller \
+            > controller.log 2>&1 &
+          controller_pid=$!
+          trap 'kill "$controller_pid" 2>/dev/null || true; cat controller.log' EXIT
+          sudo python3 network/topology.py --controller-ip 127.0.0.1 --path b --smoke
