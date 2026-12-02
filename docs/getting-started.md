@@ -19,16 +19,26 @@ sudo python3 network/topology.py --path a --smoke
 sudo python3 network/topology.py --path b --smoke
 ```
 
-Each run sends three ICMP echo requests from h1 to h2 and checks that the selected core branch carries traffic while the other branch remains idle at the ingress switch. A failed check exits with a nonzero status. For an interactive Mininet CLI, omit `--smoke` and use `h1 ping -c 3 h2` to check connectivity.
+Each run sends three ICMP echo requests from h1 to h2 and checks that all three requests take the selected core branch and none take the alternate branch. A failed check exits with a nonzero status. For an interactive Mininet CLI, omit `--smoke` and use `h1 ping -c 3 h2` to check connectivity.
 
 Path A goes through s2 and path B through s3. By default each core link has a 10 Mbit/s cap. The shared access links are unshaped so they do not cap the two paths at the same configured rate. Static mode installs explicit OpenFlow 1.3 rules for IPv4 and ARP with [ovs-ofctl](https://www.openvswitch.org/support/dist-docs/ovs-ofctl.8.html).
 
-## Use a remote controller
+## Run the NetPilot controller
 
-Start your loop-aware OpenFlow 1.3 controller, then run:
+Start the controller in one terminal from the repository root. The lab uses [OS-Ken 3.1.1](https://docs.openstack.org/os-ken/2025.2/components.html) for its OpenFlow 1.3 connection and message handling.
 
 ```sh
-sudo python3 network/topology.py --controller-ip 127.0.0.1 --controller-port 6653
+sudo apt-get install -y python3-venv
+python3 -m venv .venv
+.venv/bin/pip install os-ken==3.1.1
+PYTHONPATH="$PWD" NETPILOT_PATH=b .venv/bin/osken-manager \
+  --ofp-listen-host 127.0.0.1 --ofp-tcp-listen-port 6653 network.controller
 ```
 
-The controller supplies forwarding rules in this mode. The topology has a loop, so use explicit paths or another loop prevention mechanism.
+Run the smoke check in a second terminal:
+
+```sh
+sudo python3 network/topology.py --controller-ip 127.0.0.1 --path b --smoke
+```
+
+The controller installs explicit ARP and IPv4 rules in both directions when a switch connects. The unused middle switch receives no forwarding rules. Set `NETPILOT_PATH` to `a` or `b` before starting the controller. The topology's `--path` argument tells the smoke check which branch to expect in remote mode. The controller makes the forwarding decision. Use a fresh lab instance when changing paths.
