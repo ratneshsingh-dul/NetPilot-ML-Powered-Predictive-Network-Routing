@@ -1,24 +1,34 @@
 # Getting started
 
-The network testbed requires Linux with Mininet, Open vSwitch, and a loop-aware OpenFlow 1.3 controller. A Linux virtual machine is suitable. The Python planning tool and its tests run on Windows or Linux with Python 3.
-
-## Check the experiment planner
-
-From the repository root:
+The planner and unit tests run on Windows or Linux with Python 3. The live network uses Mininet and Open vSwitch on Linux. An Ubuntu VM is suitable.
 
 ```sh
 python -m unittest discover -s tests -v
 python tools/scenario_plan.py --seed 42 --count 12
 ```
 
-The output is a plan, not generated traffic or benchmark results. Reuse the same plan when comparing routing policies. Scenario execution and measurements are planned work.
+The planner outputs a reusable schedule for comparisons. It does not execute traffic.
 
-## Start the testbed
+## Verify both paths on Ubuntu
 
-After installing Mininet and Open vSwitch in Linux and starting a compatible controller on port 6653:
+```sh
+sudo apt-get update
+sudo apt-get install -y mininet openvswitch-switch iputils-ping
+sudo systemctl start openvswitch-switch
+sudo python3 network/topology.py --path a --smoke
+sudo python3 network/topology.py --path b --smoke
+```
+
+Each run sends three ICMP echo requests from h1 to h2 and checks that the selected core branch carries traffic while the other branch remains idle at the ingress switch. A failed check exits with a nonzero status. For an interactive Mininet CLI, omit `--smoke` and use `h1 ping -c 3 h2` to check connectivity.
+
+Path A goes through s2 and path B through s3. By default each core link has a 10 Mbit/s cap. The shared access links are unshaped so they do not cap the two paths at the same configured rate. Static mode installs explicit OpenFlow 1.3 rules for IPv4 and ARP with [ovs-ofctl](https://www.openvswitch.org/support/dist-docs/ovs-ofctl.8.html).
+
+## Use a remote controller
+
+Start your loop-aware OpenFlow 1.3 controller, then run:
 
 ```sh
 sudo python3 network/topology.py --controller-ip 127.0.0.1 --controller-port 6653
 ```
 
-The topology contains a loop. A controller that floods packets without spanning-tree or explicit loop-free rules can create a broadcast storm; use loop-aware forwarding. A controller is not included yet, so connectivity is not expected until one is configured. Exit the Mininet CLI with `exit`; Mininet will stop the network. Installation and end-to-end connectivity remain to be verified in a Linux environment.
+The controller supplies forwarding rules in this mode. The topology has a loop, so use explicit paths or another loop prevention mechanism.
