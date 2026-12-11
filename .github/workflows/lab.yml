@@ -35,3 +35,39 @@ jobs:
           controller_pid=$!
           trap 'kill "$controller_pid" 2>/dev/null || true; cat controller.log' EXIT
           sudo python3 network/topology.py --controller-ip 127.0.0.1 --path b --smoke
+  traffic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install network lab tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mininet openvswitch-switch iperf3
+          sudo systemctl start openvswitch-switch
+      - name: Run short mixed and shifting workloads
+        run: |
+          python3 - <<'PY'
+          import json
+          from tools.scenario_plan import generate_plan
+          plan = generate_plan(42, 4)
+          for run in plan["runs"]:
+              run["duration_seconds"] = 8
+          with open("traffic-plan.json", "w") as stream:
+              json.dump(plan, stream)
+          PY
+          mkdir results
+          for run in 3 4; do
+            sudo python3 network/topology.py --traffic-plan traffic-plan.json --run-id "$run" \
+              --output "results/run-$run.json"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          mixed = json.loads(Path("results/run-3.json").read_text())
+          shifting = json.loads(Path("results/run-4.json").read_text())
+          assert len(mixed["phases"]) == 4
+          assert all(set(phase["iperf3"]) == {"udp", "tcp"} for phase in mixed["phases"])
+          assert [phase["profile"]["bottleneck_path"] for phase in shifting["phases"]] == ["a", "b", "a", "b"]
+          assert all("end" in phase["iperf3"]["udp"] for phase in shifting["phases"])
+          PY
