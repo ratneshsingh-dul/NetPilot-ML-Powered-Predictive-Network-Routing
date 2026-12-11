@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """Start a two-path OpenFlow lab with static forwarding or a remote controller."""
 import argparse
+import json
 import math
+import shutil
 import socket
 import time
 from contextlib import ExitStack
+from pathlib import Path
 
 if __package__:
     from .static_forwarding import install_path
+    from .traffic_profiles import build_phases, select_run
+    from .traffic_runner import execute_run
 else:
     from static_forwarding import install_path
+    from traffic_profiles import build_phases, select_run
+    from traffic_runner import execute_run
 
 
 PATHS = {
@@ -111,10 +118,26 @@ def main():
     parser.add_argument("--bandwidth", type=float, default=10.0, help="Core link bandwidth in Mbit/s")
     parser.add_argument("--path", choices=PATHS, help="Static path or expected controller path (default: a)")
     parser.add_argument("--smoke", action="store_true", help="Check ping and egress, then exit")
+    parser.add_argument("--traffic-plan", type=Path, help="Run an entry from a scenario plan")
+    parser.add_argument("--run-id", type=int, default=1)
+    parser.add_argument("--output", type=Path, help="Write traffic results to a new JSON file")
     args = parser.parse_args()
+    if bool(args.traffic_plan) != bool(args.output) or (args.traffic_plan and args.smoke):
+        parser.error("provide --traffic-plan and --output together, without --smoke")
     if not math.isfinite(args.bandwidth) or args.bandwidth <= 0:
         parser.error("--bandwidth must be finite and positive")
     path = args.path or "a"
+    if args.traffic_plan:
+        try:
+            run = select_run(json.loads(args.traffic_plan.read_text(encoding="utf-8")), args.run_id)
+            phases = build_phases(run.get("scenario"), run.get("traffic_seed"),
+                                  run.get("duration_seconds"), args.bandwidth)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if args.output.exists():
+            parser.error("--output must name a new file")
+        if not shutil.which("iperf3"):
+            parser.error("traffic runs require iperf3")
 
     from mininet.cli import CLI
     from mininet.link import TCLink
@@ -147,6 +170,20 @@ def main():
             if args.controller_ip:
                 wait_for_controller_forwarding(net)
             smoke_test(net, path)
+        elif args.traffic_plan:
+            if args.controller_ip:
+                wait_for_controller_forwarding(net)
+            try:
+                measurements = execute_run(net, phases, args.bandwidth)
+                with args.output.open("x", encoding="utf-8") as output:
+                    json.dump({"schema_version": 1, "run": run, "requested_path": path,
+                               "mode": "controller" if args.controller_ip else "static",
+                               "bandwidth_mbps": args.bandwidth, "phases": measurements},
+                              output, indent=2)
+                    output.write("\n")
+            except (OSError, RuntimeError) as error:
+                raise SystemExit(f"Traffic run failed: {error}") from error
+            print(f"Saved run {args.run_id} to {args.output}")
         else:
             CLI(net)
     finally:
