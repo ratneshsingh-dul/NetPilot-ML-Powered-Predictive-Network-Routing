@@ -7,7 +7,7 @@ python -m unittest discover -s tests -v
 python tools/scenario_plan.py --seed 42 --count 12
 ```
 
-The planner outputs a reusable schedule for comparisons. It does not execute traffic.
+The planner outputs a reusable schedule. The traffic runner executes a selected entry in the local lab.
 
 ## Verify both paths on Ubuntu
 
@@ -42,3 +42,17 @@ sudo python3 network/topology.py --controller-ip 127.0.0.1 --path b --smoke
 ```
 
 The controller installs explicit ARP and IPv4 rules in both directions when a switch connects. The unused middle switch receives no forwarding rules. Set `NETPILOT_PATH` to `a` or `b` before starting the controller. The topology's `--path` argument tells the smoke check which branch to expect in remote mode. The controller makes the forwarding decision. Use a fresh lab instance when changing paths.
+
+## Run a repeatable traffic scenario
+
+```sh
+sudo apt-get install -y iperf3
+mkdir -p results
+python3 tools/scenario_plan.py --seed 42 --count 4 > results/plan.json
+sudo python3 network/topology.py --path a --traffic-plan results/plan.json \
+  --run-id 3 --output results/mixed-path-a.json
+```
+
+Runs 1 through 4 are gradual load, bursts, mixed UDP and short TCP flows, and a shifting bottleneck. The shifting scenario alternates a reduced forward-link capacity between the two branches. It changes the network conditions while the selected static route stays fixed.
+
+Use the same plan, run ID and link bandwidth when comparing routes. Pass a fresh output filename for each run. The JSON saves the offered workload and raw [iperf3 measurements](https://software.es.net/iperf/invoking.html) for each phase. These are workload measurements for a single run. Comparing routing policies requires repeated runs under the same conditions.
