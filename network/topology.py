@@ -121,7 +121,12 @@ def main():
     parser.add_argument("--traffic-plan", type=Path, help="Run an entry from a scenario plan")
     parser.add_argument("--run-id", type=int, default=1)
     parser.add_argument("--output", type=Path, help="Write traffic results to a new JSON file")
+    parser.add_argument("--telemetry-interval", type=float,
+                        help="Sample link counters every N seconds during a traffic run")
     args = parser.parse_args()
+    if args.telemetry_interval is not None:
+        if not args.traffic_plan or not 0.1 <= args.telemetry_interval <= 10:
+            parser.error("--telemetry-interval requires a traffic plan and a value from 0.1 to 10")
     if bool(args.traffic_plan) != bool(args.output) or (args.traffic_plan and args.smoke):
         parser.error("provide --traffic-plan and --output together, without --smoke")
     if not math.isfinite(args.bandwidth) or args.bandwidth <= 0:
@@ -174,7 +179,7 @@ def main():
             if args.controller_ip:
                 wait_for_controller_forwarding(net)
             try:
-                measurements = execute_run(net, phases, args.bandwidth)
+                measurements = execute_run(net, phases, args.bandwidth, args.telemetry_interval)
                 with args.output.open("x", encoding="utf-8") as output:
                     json.dump({"schema_version": 1, "run": run, "requested_path": path,
                                "mode": "controller" if args.controller_ip else "static",
