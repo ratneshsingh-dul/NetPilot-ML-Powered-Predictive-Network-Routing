@@ -56,3 +56,11 @@ sudo python3 network/topology.py --path a --traffic-plan results/plan.json \
 Runs 1 through 4 are gradual load, bursts, mixed UDP and short TCP flows, and a shifting bottleneck. The shifting scenario alternates a reduced forward-link capacity between the two branches. It changes the network conditions while the selected static route stays fixed.
 
 Use the same plan, run ID and link bandwidth when comparing routes. Pass a fresh output filename for each run. The JSON saves the offered workload and raw [iperf3 measurements](https://software.es.net/iperf/invoking.html) for each phase. These are workload measurements for a single run. Comparing routing policies requires repeated runs under the same conditions.
+
+## Collect link telemetry
+
+Add `--telemetry-interval 0.5` to a traffic run to collect nominal half-second samples. Each phase gains a `link_samples` array with rows for paths A and B. The collector reads Linux transmit counters from the two switch interfaces where traffic branches from s1. [Linux network interface counters](https://docs.kernel.org/networking/statistics.html)
+
+Each row includes a Unix timestamp, elapsed time within the phase, the actual sampling interval, and the configured capacity of that branch. It also includes the transmit bitrate, packet and interface-drop deltas, and utilization as a fraction of configured capacity. Utilization may briefly exceed 1 because of bursts and short measurement windows. The final interval in a phase may be shorter than requested. A reset counter yields null measurements for that interval.
+
+The interface drop counter covers only drops reported by that interface. Use iperf3 receiver statistics for end-to-end datagram loss. Keep complete runs together when preparing training and test sets. The Linux workflow publishes the sample runs as the `traffic-telemetry` artifact when the integration job succeeds.
