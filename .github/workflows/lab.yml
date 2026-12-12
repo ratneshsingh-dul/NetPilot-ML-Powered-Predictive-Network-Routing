@@ -59,7 +59,7 @@ jobs:
           mkdir results
           for run in 3 4; do
             sudo python3 network/topology.py --traffic-plan traffic-plan.json --run-id "$run" \
-              --output "results/run-$run.json"
+              --telemetry-interval 0.5 --output "results/run-$run.json"
           done
           python3 - <<'PY'
           import json
@@ -70,4 +70,21 @@ jobs:
           assert all(set(phase["iperf3"]) == {"udp", "tcp"} for phase in mixed["phases"])
           assert [phase["profile"]["bottleneck_path"] for phase in shifting["phases"]] == ["a", "b", "a", "b"]
           assert all("end" in phase["iperf3"]["udp"] for phase in shifting["phases"])
+          for result in (mixed, shifting):
+              for phase in result["phases"]:
+                  samples = phase["link_samples"]
+                  assert {sample["path"] for sample in samples} == {"a", "b"}
+                  assert all(sample["interval_seconds"] > 0 for sample in samples)
+                  assert any(sample["path"] == "a" and (sample["tx_bits_per_second"] or 0) > 0
+                             for sample in samples)
+          for phase in shifting["phases"]:
+              for sample in phase["link_samples"]:
+                  expected = 5.5 if sample["path"] == phase["profile"]["bottleneck_path"] else 10
+                  assert abs(sample["configured_capacity_mbps"] - expected) < 1e-9
           PY
+      - name: Save measured traffic and telemetry
+        uses: actions/upload-artifact@v4
+        with:
+          name: traffic-telemetry
+          path: results/run-*.json
+          if-no-files-found: error
