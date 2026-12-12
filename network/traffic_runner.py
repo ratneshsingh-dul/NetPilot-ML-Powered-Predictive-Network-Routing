@@ -5,6 +5,11 @@ import tempfile
 import time
 from contextlib import ExitStack
 
+if __package__:
+    from .telemetry import PhaseSampler
+else:
+    from telemetry import PhaseSampler
+
 
 UDP_PORT = 5201
 TCP_PORT = 5202
@@ -33,7 +38,7 @@ def start_server(stack, host, port):
     raise RuntimeError(f"iperf3 server on port {port} did not start")
 
 
-def execute_phase(host, destination, phase):
+def execute_phase(host, destination, phase, sampler=None):
     seconds = phase["duration_seconds"]
     base = ["iperf3", "-c", destination, "-J", "--connect-timeout", "3000"]
     clients = [("udp", base + [
@@ -56,7 +61,10 @@ def execute_phase(host, destination, phase):
         deadline = time.monotonic() + seconds + 10
         for protocol, process, output in processes:
             try:
-                status = process.wait(timeout=max(0, deadline - time.monotonic()))
+                if sampler is None:
+                    status = process.wait(timeout=max(0, deadline - time.monotonic()))
+                else:
+                    status = sampler.wait(process, deadline)
             except subprocess.TimeoutExpired as error:
                 raise RuntimeError(f"{protocol} client timed out") from error
             output.seek(0)
@@ -71,25 +79,39 @@ def execute_phase(host, destination, phase):
         return measurements
 
 
-def execute_run(net, phases, bandwidth):
+def execute_run(net, phases, bandwidth, telemetry_interval=None):
     h1, h2 = net.get("h1", "h2")
     edge = net.get("s1")
+    links = {}
+    if telemetry_interval is not None or any(phase["bottleneck_path"] for phase in phases):
+        for path, next_switch in (("a", "s2"), ("b", "s3")):
+            links[path], _ = edge.connectionsTo(net.get(next_switch))[0]
     measurements = []
     with ExitStack() as stack:
         start_server(stack, h2, UDP_PORT)
         if any(phase["tcp_seconds"] for phase in phases):
             start_server(stack, h2, TCP_PORT)
         for index, phase in enumerate(phases, 1):
+            capacity = {
+                path: bandwidth * (0.55 if path == phase["bottleneck_path"] else 1)
+                for path in ("a", "b")
+            }
             if phase["bottleneck_path"]:
-                for path, next_switch in (("a", "s2"), ("b", "s3")):
-                    interface, _ = edge.connectionsTo(net.get(next_switch))[0]
-                    limit = bandwidth * (0.55 if path == phase["bottleneck_path"] else 1)
-                    config = interface.config(bw=limit)
+                for path, interface in links.items():
+                    config = interface.config(bw=capacity[path])
                     errors = [out.strip() for out in config["tcoutputs"] if out.strip()]
                     if errors:
                         raise RuntimeError(f"Could not shape {interface.name}: {'; '.join(errors)}")
             started_at = time.time()
-            results = execute_phase(h1, h2.IP(), phase)
-            measurements.append({"phase": index, "started_at_unix": started_at,
-                                 "profile": phase, "iperf3": results})
+            sampler = None
+            if telemetry_interval is not None:
+                sampler = PhaseSampler({path: interface.name for path, interface in links.items()},
+                                       capacity, telemetry_interval)
+            results = execute_phase(h1, h2.IP(), phase, sampler)
+            record = {"phase": index, "started_at_unix": started_at,
+                      "profile": phase, "iperf3": results}
+            if sampler is not None:
+                sampler.record()
+                record["link_samples"] = sampler.samples
+            measurements.append(record)
     return measurements
